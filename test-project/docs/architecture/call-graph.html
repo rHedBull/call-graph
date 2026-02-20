@@ -1,0 +1,492 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Call Graph - TaskFlow</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/cytoscape/3.28.1/cytoscape.min.js"></script>
+<script src="https://unpkg.com/layout-base/layout-base.js"></script>
+<script src="https://unpkg.com/cose-base/cose-base.js"></script>
+<script src="https://unpkg.com/cytoscape-fcose/cytoscape-fcose.js"></script>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: #0d1117; color: #c9d1d9; }
+  #cy { width: 100%; height: calc(100vh - 56px); }
+  .toolbar {
+    height: 56px; display: flex; align-items: center; gap: 12px;
+    padding: 0 16px; background: #161b22; border-bottom: 1px solid #30363d;
+  }
+  .toolbar h1 { font-size: 16px; font-weight: 600; color: #f0f6fc; margin-right: 12px; }
+  #search {
+    padding: 6px 12px; border-radius: 6px; border: 1px solid #30363d;
+    background: #0d1117; color: #c9d1d9; font-size: 14px; width: 260px;
+    outline: none;
+  }
+  #search:focus { border-color: #58a6ff; }
+  #search::placeholder { color: #484f58; }
+  .btn {
+    padding: 6px 14px; border-radius: 6px; border: 1px solid #30363d;
+    background: #21262d; color: #c9d1d9; font-size: 13px; cursor: pointer;
+  }
+  .btn:hover { background: #30363d; border-color: #8b949e; }
+  .legend { display: flex; gap: 16px; margin-left: auto; font-size: 12px; }
+  .legend-item { display: flex; align-items: center; gap: 4px; }
+  .legend-dot {
+    width: 10px; height: 10px; border-radius: 50%; border: 2px solid;
+  }
+  .legend-dot.entry { border-color: #3fb950; background: #0d1117; }
+  .legend-dot.hotspot { border-color: #f85149; background: #0d1117; }
+  .legend-dot.normal { border-color: #58a6ff; background: #0d1117; }
+  .legend-dot.leaf { border-color: #484f58; background: #0d1117; }
+  #tooltip {
+    position: absolute; display: none; padding: 8px 12px; background: #1c2128;
+    border: 1px solid #30363d; border-radius: 8px; font-size: 13px;
+    pointer-events: none; z-index: 10; max-width: 300px;
+  }
+  #tooltip .tt-label { font-weight: 600; color: #f0f6fc; }
+  #tooltip .tt-module { color: #8b949e; font-size: 12px; }
+  #tooltip .tt-type { margin-top: 4px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px; }
+  #tooltip .tt-stats { margin-top: 4px; font-size: 12px; color: #8b949e; }
+  .stats { font-size: 12px; color: #8b949e; }
+</style>
+</head>
+<body>
+<div class="toolbar">
+  <h1>Call Graph - TaskFlow</h1>
+  <input type="text" id="search" placeholder="Search functions... ( / )" autocomplete="off">
+  <button class="btn" onclick="resetView()">Reset View</button>
+  <button class="btn" onclick="toggleModuleClusters()">Toggle Clusters</button>
+  <span class="stats" id="stats"></span>
+  <div class="legend">
+    <div class="legend-item"><div class="legend-dot entry"></div> Entry point</div>
+    <div class="legend-item"><div class="legend-dot hotspot"></div> Hotspot</div>
+    <div class="legend-item"><div class="legend-dot normal"></div> Normal</div>
+    <div class="legend-item"><div class="legend-dot leaf"></div> Leaf</div>
+  </div>
+</div>
+<div id="cy"></div>
+<div id="tooltip">
+  <div class="tt-label"></div>
+  <div class="tt-module"></div>
+  <div class="tt-type"></div>
+  <div class="tt-stats"></div>
+</div>
+
+<script>
+var GRAPH_DATA = {
+  "nodes": [
+    {"data": {"id": "main.startup", "label": "startup", "module": "main", "type": "entry"}},
+
+    {"data": {"id": "api.routes.router", "label": "router", "module": "api.routes", "type": "entry"}},
+    {"data": {"id": "api.auth_routes.login", "label": "login", "module": "api.auth_routes", "type": "entry"}},
+    {"data": {"id": "api.auth_routes.register", "label": "register", "module": "api.auth_routes", "type": "entry"}},
+    {"data": {"id": "api.task_routes.create", "label": "create", "module": "api.task_routes", "type": "entry"}},
+    {"data": {"id": "api.task_routes.list_tasks", "label": "list_tasks", "module": "api.task_routes", "type": "entry"}},
+    {"data": {"id": "api.task_routes.change_status", "label": "change_status", "module": "api.task_routes", "type": "entry"}},
+    {"data": {"id": "api.task_routes.remove", "label": "remove", "module": "api.task_routes", "type": "entry"}},
+    {"data": {"id": "api.deps.get_current_user", "label": "get_current_user", "module": "api.deps", "type": "hotspot"}},
+
+    {"data": {"id": "services.auth.hash_password", "label": "hash_password", "module": "services.auth", "type": "leaf"}},
+    {"data": {"id": "services.auth.verify_password", "label": "verify_password", "module": "services.auth", "type": "leaf"}},
+    {"data": {"id": "services.auth.create_access_token", "label": "create_access_token", "module": "services.auth", "type": "hotspot"}},
+    {"data": {"id": "services.auth.decode_token", "label": "decode_token", "module": "services.auth", "type": "normal"}},
+    {"data": {"id": "services.auth.authenticate_user", "label": "authenticate_user", "module": "services.auth", "type": "normal"}},
+    {"data": {"id": "services.auth.register_user", "label": "register_user", "module": "services.auth", "type": "normal"}},
+
+    {"data": {"id": "services.task.create_task", "label": "create_task", "module": "services.task", "type": "normal"}},
+    {"data": {"id": "services.task.get_tasks", "label": "get_tasks", "module": "services.task", "type": "normal"}},
+    {"data": {"id": "services.task.update_task_status", "label": "update_task_status", "module": "services.task", "type": "normal"}},
+    {"data": {"id": "services.task.delete_task", "label": "delete_task", "module": "services.task", "type": "normal"}},
+
+    {"data": {"id": "services.notification.get_redis", "label": "get_redis", "module": "services.notification", "type": "normal"}},
+    {"data": {"id": "services.notification.notify_task_assigned", "label": "notify_task_assigned", "module": "services.notification", "type": "normal"}},
+    {"data": {"id": "services.notification.notify_task_completed", "label": "notify_task_completed", "module": "services.notification", "type": "leaf"}},
+
+    {"data": {"id": "config.settings.get_settings", "label": "get_settings", "module": "config", "type": "hotspot"}},
+    {"data": {"id": "config.database.init_db", "label": "init_db", "module": "config", "type": "normal"}},
+    {"data": {"id": "config.database.get_db", "label": "get_db", "module": "config", "type": "hotspot"}},
+
+    {"data": {"id": "fe.App", "label": "App", "module": "frontend.components", "type": "entry"}},
+    {"data": {"id": "fe.TaskList", "label": "TaskList", "module": "frontend.components", "type": "normal"}},
+    {"data": {"id": "fe.TaskCard", "label": "TaskCard", "module": "frontend.components", "type": "leaf"}},
+    {"data": {"id": "fe.CreateTaskForm", "label": "CreateTaskForm", "module": "frontend.components", "type": "leaf"}},
+    {"data": {"id": "fe.LoginForm", "label": "LoginForm", "module": "frontend.components", "type": "normal"}},
+
+    {"data": {"id": "fe.useAuth", "label": "useAuth", "module": "frontend.hooks", "type": "normal"}},
+    {"data": {"id": "fe.useTasks", "label": "useTasks", "module": "frontend.hooks", "type": "normal"}},
+
+    {"data": {"id": "fe.api", "label": "api (axios)", "module": "frontend.services", "type": "hotspot"}},
+    {"data": {"id": "fe.auth.login", "label": "login", "module": "frontend.services", "type": "normal"}},
+    {"data": {"id": "fe.auth.register", "label": "register", "module": "frontend.services", "type": "normal"}},
+    {"data": {"id": "fe.auth.logout", "label": "logout", "module": "frontend.services", "type": "leaf"}},
+    {"data": {"id": "fe.auth.getToken", "label": "getToken", "module": "frontend.services", "type": "hotspot"}},
+    {"data": {"id": "fe.auth.setToken", "label": "setToken", "module": "frontend.services", "type": "normal"}},
+    {"data": {"id": "fe.auth.isAuthenticated", "label": "isAuthenticated", "module": "frontend.services", "type": "normal"}},
+    {"data": {"id": "fe.tasks.fetchTasks", "label": "fetchTasks", "module": "frontend.services", "type": "normal"}},
+    {"data": {"id": "fe.tasks.createTask", "label": "createTask", "module": "frontend.services", "type": "normal"}},
+    {"data": {"id": "fe.tasks.updateTaskStatus", "label": "updateTaskStatus", "module": "frontend.services", "type": "normal"}},
+    {"data": {"id": "fe.tasks.deleteTask", "label": "deleteTask", "module": "frontend.services", "type": "normal"}}
+  ],
+  "edges": [
+    {"data": {"source": "main.startup", "target": "config.settings.get_settings"}},
+    {"data": {"source": "main.startup", "target": "config.database.init_db"}},
+
+    {"data": {"source": "api.auth_routes.login", "target": "services.auth.authenticate_user"}},
+    {"data": {"source": "api.auth_routes.login", "target": "services.auth.create_access_token"}},
+    {"data": {"source": "api.auth_routes.register", "target": "services.auth.register_user"}},
+    {"data": {"source": "api.auth_routes.register", "target": "services.auth.create_access_token"}},
+
+    {"data": {"source": "api.task_routes.create", "target": "api.deps.get_current_user"}},
+    {"data": {"source": "api.task_routes.create", "target": "services.task.create_task"}},
+    {"data": {"source": "api.task_routes.list_tasks", "target": "api.deps.get_current_user"}},
+    {"data": {"source": "api.task_routes.list_tasks", "target": "services.task.get_tasks"}},
+    {"data": {"source": "api.task_routes.change_status", "target": "api.deps.get_current_user"}},
+    {"data": {"source": "api.task_routes.change_status", "target": "services.task.update_task_status"}},
+    {"data": {"source": "api.task_routes.remove", "target": "api.deps.get_current_user"}},
+    {"data": {"source": "api.task_routes.remove", "target": "services.task.delete_task"}},
+
+    {"data": {"source": "api.deps.get_current_user", "target": "services.auth.decode_token"}},
+    {"data": {"source": "api.deps.get_current_user", "target": "config.database.get_db"}},
+
+    {"data": {"source": "services.auth.authenticate_user", "target": "services.auth.verify_password"}},
+    {"data": {"source": "services.auth.register_user", "target": "services.auth.hash_password"}},
+    {"data": {"source": "services.auth.create_access_token", "target": "config.settings.get_settings"}},
+    {"data": {"source": "services.auth.decode_token", "target": "config.settings.get_settings"}},
+
+    {"data": {"source": "services.task.create_task", "target": "services.notification.notify_task_assigned"}},
+    {"data": {"source": "services.notification.notify_task_assigned", "target": "services.notification.get_redis"}},
+    {"data": {"source": "services.notification.notify_task_completed", "target": "services.notification.get_redis"}},
+    {"data": {"source": "services.notification.get_redis", "target": "config.settings.get_settings"}},
+
+    {"data": {"source": "fe.App", "target": "fe.useAuth"}},
+    {"data": {"source": "fe.App", "target": "fe.LoginForm"}},
+    {"data": {"source": "fe.App", "target": "fe.TaskList"}},
+    {"data": {"source": "fe.TaskList", "target": "fe.useTasks"}},
+    {"data": {"source": "fe.TaskList", "target": "fe.TaskCard"}},
+    {"data": {"source": "fe.TaskList", "target": "fe.CreateTaskForm"}},
+    {"data": {"source": "fe.LoginForm", "target": "fe.useAuth"}},
+
+    {"data": {"source": "fe.useAuth", "target": "fe.auth.login"}},
+    {"data": {"source": "fe.useAuth", "target": "fe.auth.register"}},
+    {"data": {"source": "fe.useAuth", "target": "fe.auth.logout"}},
+    {"data": {"source": "fe.useAuth", "target": "fe.auth.isAuthenticated"}},
+
+    {"data": {"source": "fe.useTasks", "target": "fe.tasks.fetchTasks"}},
+    {"data": {"source": "fe.useTasks", "target": "fe.tasks.createTask"}},
+    {"data": {"source": "fe.useTasks", "target": "fe.tasks.updateTaskStatus"}},
+    {"data": {"source": "fe.useTasks", "target": "fe.tasks.deleteTask"}},
+
+    {"data": {"source": "fe.auth.login", "target": "fe.api"}},
+    {"data": {"source": "fe.auth.login", "target": "fe.auth.setToken"}},
+    {"data": {"source": "fe.auth.register", "target": "fe.api"}},
+    {"data": {"source": "fe.auth.register", "target": "fe.auth.setToken"}},
+    {"data": {"source": "fe.auth.isAuthenticated", "target": "fe.auth.getToken"}},
+
+    {"data": {"source": "fe.tasks.fetchTasks", "target": "fe.api"}},
+    {"data": {"source": "fe.tasks.createTask", "target": "fe.api"}},
+    {"data": {"source": "fe.tasks.updateTaskStatus", "target": "fe.api"}},
+    {"data": {"source": "fe.tasks.deleteTask", "target": "fe.api"}},
+
+    {"data": {"source": "fe.api", "target": "fe.auth.getToken"}}
+  ],
+  "modules": [
+    "main",
+    "api.routes",
+    "api.auth_routes",
+    "api.task_routes",
+    "api.deps",
+    "services.auth",
+    "services.task",
+    "services.notification",
+    "config",
+    "frontend.components",
+    "frontend.hooks",
+    "frontend.services"
+  ]
+};
+
+var typeColors = {
+  entry:   { border: '#3fb950', bg: '#0d1117' },
+  hotspot: { border: '#f85149', bg: '#0d1117' },
+  normal:  { border: '#58a6ff', bg: '#0d1117' },
+  leaf:    { border: '#484f58', bg: '#0d1117' }
+};
+
+var elements = [];
+GRAPH_DATA.modules.forEach(function(mod) {
+  elements.push({
+    data: { id: 'module_' + mod, label: mod },
+    classes: 'module-group'
+  });
+});
+
+GRAPH_DATA.nodes.forEach(function(n) {
+  elements.push({
+    data: Object.assign({}, n.data, { parent: 'module_' + n.data.module }),
+    classes: n.data.type || 'normal'
+  });
+});
+
+GRAPH_DATA.edges.forEach(function(e) {
+  elements.push({ data: e.data, classes: 'call-edge' });
+});
+
+var cy = cytoscape({
+  container: document.getElementById('cy'),
+  elements: elements,
+  style: [
+    {
+      selector: 'node.module-group',
+      style: {
+        'background-color': '#161b22',
+        'background-opacity': 0.6,
+        'border-width': 1,
+        'border-color': '#30363d',
+        'label': 'data(label)',
+        'font-size': 14,
+        'font-weight': 600,
+        'color': '#8b949e',
+        'text-valign': 'top',
+        'text-halign': 'center',
+        'text-margin-y': -8,
+        'padding': 20,
+        'shape': 'roundrectangle'
+      }
+    },
+    {
+      selector: 'node.entry',
+      style: {
+        'background-color': '#112d1b',
+        'border-width': 3,
+        'border-color': '#3fb950',
+        'label': 'data(label)',
+        'font-size': 12,
+        'color': '#e6edf3',
+        'text-valign': 'bottom',
+        'text-halign': 'center',
+        'text-margin-y': 6,
+        'width': 28,
+        'height': 28,
+        'shape': 'ellipse'
+      }
+    },
+    {
+      selector: 'node.hotspot',
+      style: {
+        'background-color': '#3d1214',
+        'border-width': 3,
+        'border-color': '#f85149',
+        'label': 'data(label)',
+        'font-size': 13,
+        'font-weight': 600,
+        'color': '#e6edf3',
+        'text-valign': 'bottom',
+        'text-halign': 'center',
+        'text-margin-y': 6,
+        'width': 34,
+        'height': 34,
+        'shape': 'ellipse'
+      }
+    },
+    {
+      selector: 'node.normal',
+      style: {
+        'background-color': '#0c2d6b',
+        'border-width': 2,
+        'border-color': '#58a6ff',
+        'label': 'data(label)',
+        'font-size': 11,
+        'color': '#c9d1d9',
+        'text-valign': 'bottom',
+        'text-halign': 'center',
+        'text-margin-y': 6,
+        'width': 22,
+        'height': 22,
+        'shape': 'ellipse'
+      }
+    },
+    {
+      selector: 'node.leaf',
+      style: {
+        'background-color': '#161b22',
+        'border-width': 2,
+        'border-color': '#484f58',
+        'label': 'data(label)',
+        'font-size': 10,
+        'color': '#8b949e',
+        'text-valign': 'bottom',
+        'text-halign': 'center',
+        'text-margin-y': 5,
+        'width': 18,
+        'height': 18,
+        'shape': 'ellipse'
+      }
+    },
+    {
+      selector: 'edge.call-edge',
+      style: {
+        'width': 1.5,
+        'line-color': '#444c56',
+        'target-arrow-color': '#444c56',
+        'target-arrow-shape': 'triangle',
+        'curve-style': 'bezier',
+        'arrow-scale': 0.9,
+        'opacity': 0.7
+      }
+    },
+    {
+      selector: 'node.highlighted',
+      style: {
+        'border-color': '#ffa657',
+        'border-width': 4,
+        'z-index': 10
+      }
+    },
+    {
+      selector: 'edge.highlighted',
+      style: {
+        'line-color': '#ffa657',
+        'target-arrow-color': '#ffa657',
+        'width': 2.5,
+        'z-index': 10
+      }
+    },
+    {
+      selector: 'node.dimmed',
+      style: { 'opacity': 0.15 }
+    },
+    {
+      selector: 'edge.dimmed',
+      style: { 'opacity': 0.08 }
+    }
+  ],
+  layout: {
+    name: 'fcose',
+    animate: false,
+    nodeDimensionsIncludeLabels: true,
+    idealEdgeLength: 120,
+    edgeElasticity: 0.45,
+    nodeRepulsion: 15000,
+    gravity: 0.25,
+    gravityRange: 3.8,
+    numIter: 2500,
+    quality: 'proof',
+    nodeSeparation: 100,
+    packComponents: true,
+    fit: true,
+    padding: 30
+  },
+  minZoom: 0.1,
+  maxZoom: 5
+});
+
+document.getElementById('stats').textContent =
+  GRAPH_DATA.nodes.length + ' functions, ' +
+  GRAPH_DATA.edges.length + ' calls, ' +
+  GRAPH_DATA.modules.length + ' modules';
+
+var tooltip = document.getElementById('tooltip');
+var ttLabel = tooltip.querySelector('.tt-label');
+var ttModule = tooltip.querySelector('.tt-module');
+var ttType = tooltip.querySelector('.tt-type');
+var ttStats = tooltip.querySelector('.tt-stats');
+
+cy.on('mouseover', 'node:child', function(e) {
+  var node = e.target;
+  var d = node.data();
+  var inDeg = node.indegree();
+  var outDeg = node.outdegree();
+  ttLabel.textContent = d.label;
+  ttModule.textContent = d.module;
+  ttType.textContent = d.type;
+  ttType.style.color = (typeColors[d.type] || typeColors.normal).border;
+  ttStats.textContent = inDeg + ' callers \u00B7 ' + outDeg + ' calls';
+  tooltip.style.display = 'block';
+});
+
+cy.on('mousemove', function(e) {
+  tooltip.style.left = (e.originalEvent.clientX + 12) + 'px';
+  tooltip.style.top = (e.originalEvent.clientY + 12) + 'px';
+});
+
+cy.on('mouseout', 'node', function() {
+  tooltip.style.display = 'none';
+});
+
+cy.on('tap', 'node:child', function(e) {
+  var node = e.target;
+  cy.elements().removeClass('highlighted dimmed');
+  cy.elements().addClass('dimmed');
+  var connected = node.closedNeighborhood();
+  connected.removeClass('dimmed').addClass('highlighted');
+  connected.nodes().forEach(function(n) {
+    var parent = n.parent();
+    if (parent.length) parent.removeClass('dimmed');
+  });
+});
+
+cy.on('tap', function(e) {
+  if (e.target === cy) {
+    cy.elements().removeClass('highlighted dimmed');
+  }
+});
+
+var searchInput = document.getElementById('search');
+searchInput.addEventListener('input', function() {
+  var query = searchInput.value.toLowerCase().trim();
+  if (!query) {
+    cy.elements().removeClass('highlighted dimmed');
+    return;
+  }
+  cy.elements().removeClass('highlighted dimmed');
+  cy.elements().addClass('dimmed');
+  var matches = cy.nodes(':child').filter(function(n) {
+    return n.data('label').toLowerCase().indexOf(query) !== -1 ||
+           n.data('module').toLowerCase().indexOf(query) !== -1;
+  });
+  matches.removeClass('dimmed').addClass('highlighted');
+  matches.forEach(function(n) {
+    var parent = n.parent();
+    if (parent.length) parent.removeClass('dimmed');
+  });
+  if (matches.length === 1) {
+    cy.animate({ center: { eles: matches }, zoom: 2 }, { duration: 300 });
+  }
+});
+
+function resetView() {
+  cy.elements().removeClass('highlighted dimmed');
+  searchInput.value = '';
+  cy.fit(undefined, 40);
+}
+
+var clustersCollapsed = false;
+function toggleModuleClusters() {
+  if (!clustersCollapsed) {
+    cy.nodes(':parent').forEach(function(parent) {
+      parent.children().forEach(function(child) { child.style('display', 'none'); });
+      parent.connectedEdges().forEach(function(edge) { edge.style('display', 'none'); });
+    });
+    clustersCollapsed = true;
+  } else {
+    cy.nodes(':parent').forEach(function(parent) {
+      parent.children().forEach(function(child) { child.style('display', 'element'); });
+      parent.connectedEdges().forEach(function(edge) { edge.style('display', 'element'); });
+    });
+    clustersCollapsed = false;
+  }
+}
+
+document.addEventListener('keydown', function(e) {
+  if (e.key === '/' && document.activeElement !== searchInput) {
+    e.preventDefault();
+    searchInput.focus();
+  }
+  if (e.key === 'Escape') {
+    resetView();
+    searchInput.blur();
+  }
+});
+</script>
+</body>
+</html>
