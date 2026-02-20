@@ -1,0 +1,9 @@
+{
+  "name": "code-graph",
+  "version": "0.1.0",
+  "description": "Generate visual architecture docs, data flow diagrams, and interactive call graphs for large codebases",
+  "author": {
+    "name": "Hendrik"
+  },
+  "keywords": ["documentation", "architecture", "diagrams", "mermaid", "call-graph", "visualization"]
+}
